@@ -473,6 +473,16 @@ bool tr_sys_path_rename(std::string_view const src_path, std::string_view const 
         }
 
         ret = to_bool(MoveFileExW(wide_src_path.c_str(), wide_dst_path.c_str(), flags));
+        for (int attempt = 0; !ret && attempt < 5; ++attempt)
+        {
+            DWORD const err = GetLastError();
+            if (err != ERROR_SHARING_VIOLATION && err != ERROR_LOCK_VIOLATION)
+            {
+                break;
+            }
+            Sleep(30);
+            ret = to_bool(MoveFileExW(wide_src_path.c_str(), wide_dst_path.c_str(), flags));
+        }
     }
 
     if (!ret)

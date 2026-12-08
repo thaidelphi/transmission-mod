@@ -669,7 +669,18 @@ void tr_torrent::start_in_session_thread()
     // so now is the best time to create wanted empty files.
     create_empty_files();
 
+    auto const was_done = is_done();
     recheck_completeness();
+    if (was_done && is_done())
+    {
+        for (tr_file_index_t file = 0, n_files = file_count(); file < n_files; ++file)
+        {
+            if (has_file(file))
+            {
+                update_file_path(file, true);
+            }
+        }
+    }
     set_is_queued(false);
 
     time_t const now = tr_time();
@@ -1874,6 +1885,14 @@ void tr_torrent::recheck_completeness()
         if (is_done())
         {
             session->close_torrent_files(id());
+
+            for (tr_file_index_t file = 0, n_files = file_count(); file < n_files; ++file)
+            {
+                if (has_file(file))
+                {
+                    update_file_path(file, true);
+                }
+            }
 
             if (recent_change)
             {
