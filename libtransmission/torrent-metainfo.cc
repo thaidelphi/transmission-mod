@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include <fmt/format.h>
@@ -69,6 +70,8 @@ struct MetainfoHandler final : public tr::benc::BasicHandler<MaxBencDepth>
     tr_tracker_tier_t tier_ = 0;
     tr_pathbuf file_subpath_;
     int64_t file_length_ = 0;
+    bool file_is_padding_ = false;
+    std::unordered_set<std::string> seen_file_paths_;
 
     enum class State : uint8_t
     {
@@ -170,6 +173,7 @@ struct MetainfoHandler final : public tr::benc::BasicHandler<MaxBencDepth>
             state_ = std::empty(tm_.files_) ? State::Files : State::FilesIgnored;
             file_subpath_.clear();
             file_length_ = 0;
+            file_is_padding_ = false;
         }
         else if (pathStartsWith(InfoKey, FilesKey, ArrayKey, PathUtf8Key))
         {
@@ -311,8 +315,8 @@ struct MetainfoHandler final : public tr::benc::BasicHandler<MaxBencDepth>
             }
             else if (current_key == AttrKey)
             {
-                // currently unused. TODO support for BEP0047
-                // TODO https://github.com/transmission/transmission/issues/3387
+                // BEP-47: 'p' marks a virtual padding file
+                file_is_padding_ = tr_strv_contains(value, 'p');
             }
             else if (
                 pathIs(InfoKey, FilesKey, ArrayKey, Crc32Key) || //
@@ -467,10 +471,31 @@ private:
         }
         else
         {
+            // BEP-47 padding files can legitimately share the same .pad/<size> path
+            // when multiple files require identical padding; disambiguate them locally
+            // while keeping file_length_ intact so piece offsets remain unchanged.
+            if (file_is_padding_ && !seen_file_paths_.emplace(file_subpath_.sv()).second)
+            {
+                auto const base = std::string{ file_subpath_.sv() };
+                for (size_t suffix = 1;; ++suffix)
+                {
+                    file_subpath_.assign(fmt::format("{}.{}", base, suffix));
+                    if (seen_file_paths_.emplace(file_subpath_.sv()).second)
+                    {
+                        break;
+                    }
+                }
+            }
+            else if (!file_is_padding_)
+            {
+                seen_file_paths_.emplace(file_subpath_.sv());
+            }
+
             tm_.files_.add(file_subpath_, file_length_);
         }
 
         file_length_ = 0;
+        file_is_padding_ = false;
         // NB: let caller decide how to clear file_tree_.
         // if we're in "files" mode we clear it; if in "file tree" we pop it
         return ok;

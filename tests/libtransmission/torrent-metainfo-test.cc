@@ -293,4 +293,34 @@ TEST_F(TorrentMetainfoTest, preservesInfoDictOrder)
     }
 }
 
+TEST_F(TorrentMetainfoTest, duplicatePaddingPaths)
+{
+    // BEP-47 padding files can legitimately share the same .pad/<size> path
+    // when multiple files require identical padding.
+    auto constexpr PaddingBenc =
+        "d4:infod5:filesl"
+        "d6:lengthi12e4:pathl5:a.txtee"
+        "d4:attr1:p6:lengthi4e4:pathl4:.pad1:4ee"
+        "d6:lengthi12e4:pathl5:b.txtee"
+        "d4:attr1:p6:lengthi4e4:pathl4:.pad1:4ee"
+        "e4:name3:foo12:piece lengthi16e6:pieces40:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaee"sv;
+
+    auto tm = tr_torrent_metainfo{};
+    EXPECT_TRUE(tm.parse_benc(PaddingBenc));
+    EXPECT_EQ(4U, tm.file_count());
+    EXPECT_EQ(32U, tm.total_size());
+    EXPECT_EQ("foo/.pad/4", tm.file_subpath(1));
+    EXPECT_EQ("foo/.pad/4.1", tm.file_subpath(3));
+
+    // Real duplicate non-padding paths must still be rejected.
+    auto constexpr DuplicateFileBenc =
+        "d4:infod5:filesl"
+        "d6:lengthi16e4:pathl5:a.txtee"
+        "d6:lengthi16e4:pathl5:a.txtee"
+        "e4:name3:foo12:piece lengthi16e6:pieces40:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaee"sv;
+
+    auto tm_dupe = tr_torrent_metainfo{};
+    EXPECT_FALSE(tm_dupe.parse_benc(DuplicateFileBenc));
+}
+
 } // namespace tr::test
