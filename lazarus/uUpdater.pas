@@ -298,13 +298,16 @@ end;
 function GetInstalledVersion(const IniPath: string): string;
 var
   Ini: TIniFile;
+  IniVer: string;
 begin
   Result := APP_UPDATE_VERSION;
   if not FileExists(IniPath) then Exit;
   Ini := TIniFile.Create(IniPath);
   try
-    Result := Trim(Ini.ReadString('Update', 'CurrentVersion', APP_UPDATE_VERSION));
-    if Result = '' then
+    IniVer := Trim(Ini.ReadString('Update', 'CurrentVersion', ''));
+    if (IniVer <> '') and (CompareVersionTags(IniVer, APP_UPDATE_VERSION) > 0) then
+      Result := IniVer
+    else
       Result := APP_UPDATE_VERSION;
   finally
     Ini.Free;
