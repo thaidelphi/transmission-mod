@@ -881,10 +881,24 @@ void tr_torrent::on_metainfo_completed()
 
     if (session->shouldFullyVerifyAddedTorrents() || !is_new_torrent_a_seed())
     {
-        // Potentially, we are in `tr_torrent::init`,
-        // and we don't want any file created before `tr_torrent::start`
-        // so we Verify but we don't Create files.
-        tr_torrentVerify(this);
+        if (!has_any_local_data())
+        {
+            if (start_when_stable_)
+            {
+                start(false, false);
+            }
+            else if (is_running())
+            {
+                stop_soon();
+            }
+        }
+        else
+        {
+            // Potentially, we are in `tr_torrent::init`,
+            // and we don't want any file created before `tr_torrent::start`
+            // so we Verify but we don't Create files.
+            tr_torrentVerify(this);
+        }
     }
     else
     {
@@ -1635,6 +1649,15 @@ void tr_torrentVerify(tr_torrent* tor)
                       "then use \"Verify Local Data\" again. To re-download, start the torrent."));
                 tor->start_when_stable_ = false;
             }
+            else if (!tor->has_any_local_data())
+            {
+                tor->recheck_completeness();
+                if (tor->start_when_stable_)
+                {
+                    tor->start(false, false);
+                }
+                return;
+            }
 
             session->verify_add(tor);
         });
@@ -1718,7 +1741,11 @@ void tr_torrent::VerifyMediator::on_piece_checked(tr_piece_index_t const piece, 
         tor_->set_dirty();
     }
 
-    tor_->checked_pieces_.set(piece, true);
+    if (!tor_->checked_pieces_.test(piece))
+    {
+        tor_->checked_pieces_.set(piece, true);
+        tor_->set_dirty();
+    }
     tor_->mark_changed();
     tor_->verify_progress_ = std::clamp(
         static_cast<float>(piece + 1U) / static_cast<float>(tor_->metainfo_.piece_count()),
@@ -2310,7 +2337,17 @@ void tr_torrent::set_download_dir(std::string_view path, bool is_new_torrent)
     {
         if (session->shouldFullyVerifyAddedTorrents() || !is_new_torrent_a_seed())
         {
-            tr_torrentVerify(this);
+            if (!has_any_local_data())
+            {
+                if (start_when_stable_)
+                {
+                    start(false, false);
+                }
+            }
+            else
+            {
+                tr_torrentVerify(this);
+            }
         }
         else
         {

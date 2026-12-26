@@ -64,16 +64,24 @@ void tr_verify_worker::verify_torrent(
         uint64_t left_in_piece = metainfo.piece_size(piece) - piece_pos;
         uint64_t left_in_file = file_length - file_pos;
         uint64_t bytes_this_pass = std::min(left_in_file, left_in_piece);
-        bytes_this_pass = std::min(bytes_this_pass, uint64_t(std::size(buffer)));
+        bool did_read_disk = false;
 
         /* read a bit */
         if (fd != TR_BAD_SYS_FILE)
         {
+            bytes_this_pass = std::min(bytes_this_pass, uint64_t(std::size(buffer)));
             auto num_read = uint64_t{};
             if (tr_sys_file_read_at(fd, std::data(buffer), bytes_this_pass, file_pos, &num_read) && num_read > 0U)
             {
                 bytes_this_pass = num_read;
                 sha.add(std::data(buffer), bytes_this_pass);
+                did_read_disk = true;
+            }
+            else
+            {
+                // EOF or unreadable file: close fd so remaining bytes skip without further disk I/O
+                tr_sys_file_close(fd);
+                fd = TR_BAD_SYS_FILE;
             }
         }
 
@@ -89,7 +97,7 @@ void tr_verify_worker::verify_torrent(
             auto const has_piece = sha.finish() == metainfo.piece_hash(piece);
             verify_mediator.on_piece_checked(piece, has_piece);
 
-            if (sleep_per_seconds_during_verify > std::chrono::milliseconds::zero())
+            if (did_read_disk && sleep_per_seconds_during_verify > std::chrono::milliseconds::zero())
             {
                 /* sleeping even just a few msec per second goes a long
                  * way towards reducing IO load... */
