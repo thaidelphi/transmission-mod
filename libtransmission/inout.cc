@@ -18,6 +18,7 @@
 #include "libtransmission/error.h"
 #include "libtransmission/file.h"
 #include "libtransmission/inout.h"
+#include "libtransmission/log.h"
 #include "libtransmission/session.h"
 #include "libtransmission/string-utils.h"
 #include "libtransmission/torrent-files.h"
@@ -212,8 +213,17 @@ std::optional<tr_sha1_digest_t> recalculate_hash(tr_torrent const& tor, tr_piece
         auto const block_loc = tor.block_loc(block);
         auto const block_len = tor.block_size(block);
         auto contents = std::span{ std::data(buffer), block_len };
-        if (auto const success = tr_ioRead(tor, open_files, block_loc, contents) == 0; !success)
+        auto const err = tr_ioRead(tor, open_files, block_loc, contents);
+        if (err != 0)
         {
+            tr_logAddErrorTor(
+                &tor,
+                fmt::format(
+                    "Couldn't read piece #{} (block #{}) while checking hash: {} ({})",
+                    piece,
+                    block,
+                    tr_strerror(err),
+                    err));
             return {};
         }
 
@@ -355,5 +365,23 @@ tr_error_code_t tr_ioWrite(
 bool tr_ioTestPiece(tr_torrent const& tor, tr_piece_index_t const piece)
 {
     auto const hash = recalculate_hash(tor, piece);
-    return hash && *hash == tor.piece_hash(piece);
+    if (!hash)
+    {
+        return false;
+    }
+
+    auto const expected = tor.piece_hash(piece);
+    if (*hash != expected)
+    {
+        tr_logAddErrorTor(
+            &tor,
+            fmt::format(
+                "Piece #{} hash mismatch (expected {}, got {})",
+                piece,
+                tr_sha1_to_string(expected),
+                tr_sha1_to_string(*hash)));
+        return false;
+    }
+
+    return true;
 }

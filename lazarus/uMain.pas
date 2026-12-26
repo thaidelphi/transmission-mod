@@ -35,7 +35,7 @@ interface
 uses
   Classes, SysUtils, Types, Forms, Controls, Graphics, Dialogs, Menus, ExtCtrls,
   StdCtrls, Buttons, ComCtrls, LCLType, LCLIntf, Clipbrd, IniFiles, fpjson, Math,
-  uTypes, uRpcClient, uWebServer, uDialogs;
+  uTypes, uRpcClient, uWebServer, uDialogs, uUpdater;
 
 type
   TSortMode = (
@@ -230,7 +230,10 @@ type
     procedure ActOpenWebUi(Sender: TObject);
     procedure ActDownloadHistory(Sender: TObject);
     procedure ActShowStatistics(Sender: TObject);
+    procedure ActCheckForUpdates(Sender: TObject);
     procedure ActShowAbout(Sender: TObject);
+    procedure HandleBeforeUpdateRestart(Sender: TObject);
+    procedure HandleAutoUpdateFound(const Info: TUpdateReleaseInfo);
     procedure ActStatsModeClick(Sender: TObject);
     procedure ActOptionsPopupClick(Sender: TObject);
     procedure ActStatsPopupClick(Sender: TObject);
@@ -528,6 +531,9 @@ begin
   FTimerRefresh.Interval := 1500;
   FTimerRefresh.OnTimer := @TimerRefreshTimer;
   FTimerRefresh.Enabled := True;
+
+  CleanupOldUpdateFiles;
+  StartBackgroundUpdateCheck(GetConfigIniPath, @HandleAutoUpdateFound);
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
@@ -690,6 +696,7 @@ begin
   MnuHelp.Caption := '&Help';
   FMainMenu.Items.Add(MnuHelp);
   AddItem(MnuHelp, '&Statistics', 0, @ActShowStatistics);
+  AddItem(MnuHelp, 'Check for &Updates...', 0, @ActCheckForUpdates);
   AddSep(MnuHelp);
   AddItem(MnuHelp, '&About Transmission', ShortCut(VK_F1, []), @ActShowAbout);
 
@@ -2963,12 +2970,66 @@ begin
   end;
 end;
 
+procedure TMainForm.HandleBeforeUpdateRestart(Sender: TObject);
+begin
+  if FTimerRefresh <> nil then
+    FTimerRefresh.Enabled := False;
+  if FWebServer <> nil then
+    FWebServer.StopServer;
+  if FRpc <> nil then
+    FRpc.StopLocalDaemonIfOwned;
+end;
+
+procedure TMainForm.ActCheckForUpdates(Sender: TObject);
+var
+  ShouldRestart: Boolean;
+begin
+  BeginModalPause;
+  try
+    ShouldRestart := ShowUpdateDialog(Self, GetConfigIniPath, nil, @HandleBeforeUpdateRestart);
+  finally
+    EndModalPause;
+  end;
+  if ShouldRestart then
+  begin
+    FForceQuit := True;
+    Close;
+  end;
+end;
+
+procedure TMainForm.HandleAutoUpdateFound(const Info: TUpdateReleaseInfo);
+var
+  ShouldRestart: Boolean;
+  LocalInfo: TUpdateReleaseInfo;
+begin
+  if FModalDepth > 0 then Exit;
+  if MessageDlg('Update Available',
+       Format('A new version of Transmission (%s) is available.' + LineEnding +
+              'Would you like to view release notes and update now?', [Info.TagName]),
+       mtInformation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+
+  LocalInfo := Info;
+  BeginModalPause;
+  try
+    ShouldRestart := ShowUpdateDialog(Self, GetConfigIniPath, @LocalInfo, @HandleBeforeUpdateRestart);
+  finally
+    EndModalPause;
+  end;
+  if ShouldRestart then
+  begin
+    FForceQuit := True;
+    Close;
+  end;
+end;
+
 procedure TMainForm.ActShowAbout(Sender: TObject);
 begin
   BeginModalPause;
   try
     MessageDlg('About Transmission',
       'Transmission 4.2.0-dev (Lazarus Pascal Edition)' + LineEnding +
+      'App Version: ' + GetInstalledVersion(GetConfigIniPath) + LineEnding +
       'A fast and easy BitTorrent client' + LineEnding + LineEnding +
       'Backend Engine: ' + FSessionConfig.Version + LineEnding +
       'Frontend: Lazarus / FreePascal LCL',
